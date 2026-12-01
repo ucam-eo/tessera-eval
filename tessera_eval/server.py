@@ -48,6 +48,18 @@ def _add_cors(response):
 # suffixed names.
 _CLF_TO_REG = {"nn": "nn_reg", "rf": "rf_reg", "mlp": "mlp_reg", "xgboost": "xgboost_reg"}
 
+# Models with no regression counterpart. deep_mlp (DeepMLPClassifier) is a
+# classifier only -- make_regressor has no branch for it, so before 1.18.3 a
+# regression run with Deep MLP ticked passed the name straight through
+# _CLF_TO_REG and every fold failed with "Unknown regressor: deep_mlp",
+# reported as a flat R² of 0 (confirmed live, a California canopy-height
+# k-fold run). Now dropped up front with a status message instead.
+_CLASSIFICATION_ONLY = ("deep_mlp",)
+_CLASSIFICATION_ONLY_MSG = (
+    "Deep MLP skipped — it is classification-only and has no regression "
+    "version. Use MLP for regression."
+)
+
 
 def _resolve_task(cache, task_override=None):
     """Decide classification vs regression for a map / final-model request.
@@ -1477,6 +1489,18 @@ def run_large_area():
     # patches, not points, so it has no k-fold path -- drop it now, before
     # its (expensive) patch extraction is set up. The stream reports what
     # was dropped once it starts.
+    # Classification-only models (deep_mlp) can't run a regression task --
+    # drop them before anything is set up for them. Reported once the
+    # stream starts, like kfold_dropped below.
+    regression_dropped = []
+    if not is_classification:
+        regression_dropped = [n for n in model_names if _base_name(n) in _CLASSIFICATION_ONLY]
+        model_names = [n for n in model_names if n not in regression_dropped]
+        if not model_names:
+            return jsonify(
+                {"error": _CLASSIFICATION_ONLY_MSG + " Tick at least one other model."}
+            ), 400
+
     kfold_dropped = []
     if eval_mode == "kfold":
         _keep = [n for n in model_names if _base_name(n) != "unet"]
@@ -3060,6 +3084,9 @@ def run_large_area():
 
         yield json.dumps(start_event) + "\n"
 
+        if regression_dropped:
+            yield json.dumps({"event": "status", "message": _CLASSIFICATION_ONLY_MSG}) + "\n"
+
         # Run learning curve (all classifiers including U-Net)
         lc_kwargs = dict(
             repeats=5,
@@ -3962,6 +3989,8 @@ def create_map():
     import re as _re
 
     base_name = _re.sub(r"_v\d+$", "", classifier_name)
+    if not is_classification and base_name in _CLASSIFICATION_ONLY:
+        return jsonify({"error": _CLASSIFICATION_ONLY_MSG}), 400
     unsupported = SPATIAL_MODELS + ("unet",)
     if base_name in unsupported:
         return jsonify(

@@ -278,3 +278,14 @@ def test_classification_map_has_no_clamp_tags(client):
         tags = ds.tags()
     assert "clamp_min" not in tags
     assert "clamp_max" not in tags
+
+
+def test_deep_mlp_regression_map_is_rejected_with_a_clear_message(client):
+    """deep_mlp is classification-only -- a regression map request used to
+    fail mid-stream with "Unknown regressor: deep_mlp"."""
+    resp = client.post(
+        "/api/evaluation/create-map",
+        json={"classifier": "deep_mlp", "map_bboxes": [[48.2, 16.6, 48.25, 16.65]]},
+    )
+    assert resp.status_code == 400
+    assert "classification-only" in resp.get_json()["error"]
