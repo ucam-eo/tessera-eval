@@ -178,6 +178,7 @@ def test_kfold_ignores_the_test_file_with_a_note(client, monkeypatch):
         task="classification",
         eval_mode="kfold",
         kfold_k=3,
+        on_ignored_setting="warn",
     )
     assert not [e for e in events if e.get("event") == "error"], events
     start = next(e for e in events if e["event"] == "start")

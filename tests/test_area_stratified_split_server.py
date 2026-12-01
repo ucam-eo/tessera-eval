@@ -109,7 +109,9 @@ def test_area_stratified_split_off_by_default(client):
 
 
 def test_area_stratified_split_ignored_in_kfold_mode(client):
-    events = _run(client, eval_mode="kfold", kfold_k=3, area_stratified_split=True)
+    events = _run(
+        client, eval_mode="kfold", kfold_k=3, area_stratified_split=True, on_ignored_setting="warn"
+    )
     starts = [e for e in events if e.get("event") == "start"]
     assert starts and "area_stratified_split" not in starts[0]
     statuses = [e.get("message", "") for e in events if e.get("event") == "status"]
@@ -122,7 +124,9 @@ def test_area_stratified_split_ignored_in_kfold_mode(client):
 
 
 def test_area_stratified_split_takes_precedence_over_group_by_field(client):
-    events = _run(client, area_stratified_split=True, group_by_field=True)
+    events = _run(
+        client, area_stratified_split=True, group_by_field=True, on_ignored_setting="warn"
+    )
     starts = [e for e in events if e.get("event") == "start"]
     assert starts and starts[0].get("area_stratified_split") is True
     assert "group_by_field" not in starts[0]
@@ -146,6 +150,7 @@ def test_area_stratified_split_ignored_for_regression(client, monkeypatch):
         task="regression",
         classifiers=["rf_reg"],
         area_stratified_split=True,
+        on_ignored_setting="warn",
     )
     starts = [e for e in events if e.get("event") == "start"]
     assert starts and "area_stratified_split" not in starts[0]
