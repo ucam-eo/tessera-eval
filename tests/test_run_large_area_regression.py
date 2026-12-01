@@ -192,3 +192,38 @@ def test_sample_point_count_respects_the_budget_with_many_rows(monkeypatch):
         f"expected ~50 points (the requested budget), got {captured['n_points']} "
         f"out of {n_rows} rows -- the budget isn't being respected"
     )
+
+
+# --- deep_mlp is classification-only (California canopy-height report) ----
+
+
+def test_deep_mlp_is_dropped_from_a_regression_run_with_a_status_message(client):
+    """deep_mlp has no regressor. It used to pass through _CLF_TO_REG
+    unchanged, fail every fold with "Unknown regressor: deep_mlp" and score
+    a flat R² of 0. Now it's dropped up front and the user is told why."""
+    events = _run(client, classifiers=["nn", "deep_mlp"])
+
+    start = next(e for e in events if e["event"] == "start")
+    assert "deep_mlp" not in start["classifiers"]
+    assert "nn_reg" in start["classifiers"]
+
+    msgs = [e.get("message", "") for e in events if e["event"] == "status"]
+    assert any("Deep MLP skipped" in m and "classification-only" in m for m in msgs)
+    assert not any("Unknown regressor" in m for e in events for m in [e.get("message", "")])
+
+
+def test_deep_mlp_dropped_in_regression_kfold_too(client):
+    events = _run(client, classifiers=["nn", "deep_mlp"], eval_mode="kfold", kfold_k=3)
+    start = next(e for e in events if e["event"] == "start")
+    assert "deep_mlp" not in start["classifiers"]
+    agg = [e for e in events if e["event"] == "aggregate"]
+    assert agg and "deep_mlp" not in agg[0]["models"]
+
+
+def test_deep_mlp_alone_in_regression_is_a_clear_400(client):
+    resp = client.post(
+        "/api/evaluation/run-large-area",
+        json={"field": "height", "task": "regression", "classifiers": ["deep_mlp"]},
+    )
+    assert resp.status_code == 400
+    assert "classification-only" in resp.get_json()["error"]

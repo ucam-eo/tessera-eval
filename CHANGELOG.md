@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.18.3]
+
+### Fixed
+- **Deep MLP scored R² = 0 on every fold of a regression run.** Deep MLP is
+  classification-only (there is no Deep MLP regressor), but a regression run
+  with it ticked still tried to train it, failed with "Unknown regressor:
+  deep_mlp" and reported zeros. It is now dropped up front with a status
+  message ("Deep MLP skipped — it is classification-only…"). A regression run
+  with only Deep MLP ticked, or a regression Create Map with Deep MLP, now
+  returns a clear 400 error instead of failing mid-stream.
+
 ## [1.18.2]
 
 ### Fixed
