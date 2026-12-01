@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.19.0]
+
+### Changed
+- **A split setting the run can't apply now stops the run.** Previously,
+  when a requested setting (Spatial k-fold, Group by field, Area-stratified
+  split, a different test year, a separate test file) couldn't be applied,
+  the run carried on with a different split and said so only in a status
+  line, so its scores looked like they came from the split that was asked
+  for. Now the run ends with an error naming the setting and the reason,
+  before any score is produced. This includes asking for two settings that
+  conflict (e.g. Spatial k-fold *and* Group by field): untick one. Send
+  `"on_ignored_setting": "warn"` to get the old behaviour back.
+- **The `start` event records what was asked for and what ran it:**
+  `settings_requested` (eval mode, Group by field, Spatial k-fold,
+  Area-stratified split, years, rectangles, test file, task) and
+  `tessera_eval_version`, next to the existing flags for the split actually
+  applied.
+
+### Fixed
+- **Spatial MLP was silently folded at random under Spatial k-fold / Group
+  by field.** It folds its own neighbourhood points, which the grouping
+  doesn't cover. This is now reported as an ignored setting, so it stops the
+  run by default; untick Spatial MLP for a fully grouped k-fold.
+
 ## [1.18.3]
 
 ### Fixed

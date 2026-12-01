@@ -1107,6 +1107,54 @@ def _padded(gen):
             yield chunk
 
 
+_IGNORED_SETTING_LABELS = {
+    "spatial_kfold": "Spatial k-fold",
+    "group_by_field": "Group by field",
+    "area_stratified_split": "Area-stratified split",
+    "test_year": "a different test year",
+    "test_file": "the separate test file",
+}
+
+
+def _stop_on_ignored_setting(gen):
+    """Turn the first "<setting> ignored — ..." status (any event tagged
+    ``ignored_setting``) into an error event and end the run.
+
+    A run that can't honour a requested split setting otherwise carries on
+    with a different split, reported only in a status line -- and its scores
+    then look like they came from the split the user asked for. Stopping is
+    the default (on_ignored_setting="error"); "warn" keeps the old
+    behaviour.
+    """
+    try:
+        for chunk in gen:
+            if '"ignored_setting"' in chunk:
+                ev = json.loads(chunk)
+                if ev.get("ignored_setting"):
+                    label = _IGNORED_SETTING_LABELS.get(
+                        ev["ignored_setting"], ev["ignored_setting"]
+                    )
+                    yield (
+                        json.dumps(
+                            {
+                                "event": "error",
+                                "ignored_setting": ev["ignored_setting"],
+                                "message": (
+                                    f"Run stopped: you asked for {label}, but this run can't "
+                                    f"apply it. {ev['message']} Change the setting and run "
+                                    "again — TEE won't report scores from a different split "
+                                    "than the one you asked for."
+                                ),
+                            }
+                        )
+                        + "\n"
+                    )
+                    return
+            yield chunk
+    finally:
+        gen.close()
+
+
 def _merge_shapefiles(shapefiles):
     """Concat a list of (name, gdf) tuples into one GeoDataFrame, or None."""
     if not shapefiles:
@@ -1405,6 +1453,34 @@ def run_large_area():
     # requested, same reasoning as the drawn spatial split/year split/test
     # file already do: only one fixed test set can drive a single run.
     area_stratified_split = bool(body.get("area_stratified_split", False))
+    # What to do when a split setting the user asked for can't be honoured
+    # (every "<setting> ignored — ..." status, tagged with ignored_setting):
+    # "error" (default since 1.19.0) stops the run with an error event;
+    # "warn" is the pre-1.19 behaviour -- a status message, and the run
+    # carries on with whatever split it could do. Louis Driver, 2026-12-01:
+    # a spatial k-fold that silently fell back to random folds was only
+    # visible as a transient status line, so a paper's reported methodology
+    # could not be trusted to match what TEE actually ran.
+    on_ignored_setting = body.get("on_ignored_setting", "error")
+    if on_ignored_setting not in ("error", "warn"):
+        return jsonify(
+            {"error": f"on_ignored_setting must be 'error' or 'warn', not {on_ignored_setting!r}"}
+        ), 400
+    # Echoed on the start event (and so into TEE's exported results) next to
+    # the flags for the split actually applied, so the two can be compared.
+    settings_requested = {
+        "eval_mode": eval_mode,
+        "group_by_field": group_by_field,
+        "spatial_kfold": spatial_kfold,
+        "area_stratified_split": area_stratified_split,
+        "train_year": body.get("train_year"),
+        "test_year": body.get("test_year"),
+        "train_bboxes": bool(body.get("train_bboxes")),
+        "test_bboxes": bool(body.get("test_bboxes")),
+        "test_file": _get_test_merged_gdf() is not None,
+        "task": body.get("task", "auto"),
+        "on_ignored_setting": on_ignored_setting,
+    }
     # One seed for the whole run: sample-point selection, tile-fetch order,
     # learning-curve resampling / k-fold splits, and every estimator's own
     # random_state (RF/XGBoost/MLP, U-Net). Settable from the UI / CLI.
@@ -2349,6 +2425,7 @@ def run_large_area():
                 json.dumps(
                     {
                         "event": "status",
+                        "ignored_setting": "area_stratified_split",
                         "message": (
                             "Area-stratified split ignored — only applies to the learning "
                             "curve. Use k-fold's own Group by field / Spatial k-fold options."
@@ -2365,6 +2442,7 @@ def run_large_area():
                 json.dumps(
                     {
                         "event": "status",
+                        "ignored_setting": "area_stratified_split",
                         "message": (
                             "Area-stratified split ignored — a separate test file is "
                             "already fixing the test set for this run."
@@ -2452,6 +2530,7 @@ def run_large_area():
                     json.dumps(
                         {
                             "event": "status",
+                            "ignored_setting": "area_stratified_split",
                             "message": (
                                 "Area-stratified split ignored — a per-class area quota "
                                 "has no meaning for a regression target."
@@ -2465,6 +2544,7 @@ def run_large_area():
                     json.dumps(
                         {
                             "event": "status",
+                            "ignored_setting": "area_stratified_split",
                             "message": (
                                 "Area-stratified split ignored — a drawn Spatial Train/Test "
                                 "Split is already fixing the test set for this run."
@@ -2506,6 +2586,7 @@ def run_large_area():
                 json.dumps(
                     {
                         "event": "status",
+                        "ignored_setting": "test_year",
                         "message": (
                             "Test year ignored — area-stratified split is already fixing "
                             "the test set for this run."
@@ -2924,6 +3005,8 @@ def run_large_area():
             "mode": eval_mode,
             "k": kfold_k,
             "seed": seed,
+            "tessera_eval_version": _get_version(),
+            "settings_requested": settings_requested,
         }
         if has_spatial_split:
             start_event["spatial_split"] = True
@@ -2957,6 +3040,7 @@ def run_large_area():
                     json.dumps(
                         {
                             "event": "status",
+                            "ignored_setting": "spatial_kfold",
                             "message": "Spatial k-fold ignored — only applies to k-fold "
                             "cross-validation. Use the learning curve's Spatial Train/Test "
                             "Split for a geographic split there.",
@@ -2969,6 +3053,7 @@ def run_large_area():
                     json.dumps(
                         {
                             "event": "status",
+                            "ignored_setting": "spatial_kfold",
                             "message": "Spatial k-fold ignored — sample point coordinates "
                             "aren't available for this cached result; re-run to regenerate it.",
                         }
@@ -2988,6 +3073,7 @@ def run_large_area():
                         json.dumps(
                             {
                                 "event": "status",
+                                "ignored_setting": "spatial_kfold",
                                 "message": "Spatial k-fold ignored — point coordinates don't "
                                 "match the training data; re-run to regenerate it.",
                             }
@@ -3002,6 +3088,7 @@ def run_large_area():
                             json.dumps(
                                 {
                                     "event": "status",
+                                    "ignored_setting": "spatial_kfold",
                                     "message": f"Spatial k-fold ignored — only {n_distinct} "
                                     f"distinct spatial blocks for k={kfold_k} folds (points too "
                                     "clustered); try a smaller k.",
@@ -3017,6 +3104,7 @@ def run_large_area():
                                 json.dumps(
                                     {
                                         "event": "status",
+                                        "ignored_setting": "group_by_field",
                                         "message": "Group by field ignored — Spatial k-fold "
                                         "is active for this run.",
                                     }
@@ -3051,6 +3139,7 @@ def run_large_area():
                     json.dumps(
                         {
                             "event": "status",
+                            "ignored_setting": "group_by_field",
                             "message": "Group by field ignored — a spatial/year/test-file "
                             "split is already fixing the test set.",
                         }
@@ -3062,6 +3151,7 @@ def run_large_area():
                     json.dumps(
                         {
                             "event": "status",
+                            "ignored_setting": "group_by_field",
                             "message": "Group by field ignored — no polygon IDs were "
                             "recorded for these labels, so this run used a random split.",
                         }
@@ -3073,6 +3163,7 @@ def run_large_area():
                     json.dumps(
                         {
                             "event": "status",
+                            "ignored_setting": "group_by_field",
                             "message": "Group by field ignored — not yet supported for regression.",
                         }
                     )
@@ -3142,6 +3233,7 @@ def run_large_area():
                     json.dumps(
                         {
                             "event": "status",
+                            "ignored_setting": "test_file",
                             "message": (
                                 "Test file ignored — k-fold cross-validation makes its own "
                                 "folds. Switch to the learning curve to use it."
@@ -3150,6 +3242,33 @@ def run_large_area():
                     )
                     + "\n"
                 )
+
+            # Spatial MLP folds over its own patch-derived neighbourhood
+            # points, which effective_groups isn't aligned with (see
+            # run_kfold_cv's groups docstring) -- so under spatial k-fold or
+            # group by field it still gets plain random folds. That used to
+            # happen silently, next to honestly grouped pixel-model scores.
+            if effective_groups is not None:
+                _grouping = (
+                    "spatial_kfold" if start_event.get("spatial_kfold") else "group_by_field"
+                )
+                _label = "Spatial k-fold" if _grouping == "spatial_kfold" else "Group by field"
+                for _n in active_models:
+                    if _base_name(_n) in SPATIAL_MODELS:
+                        yield (
+                            json.dumps(
+                                {
+                                    "event": "status",
+                                    "ignored_setting": _grouping,
+                                    "message": (
+                                        f"{_label} ignored for {_n} — Spatial MLP folds its "
+                                        "own neighbourhood points at random, not by group. "
+                                        "Untick Spatial MLP for a fully grouped k-fold."
+                                    ),
+                                }
+                            )
+                            + "\n"
+                        )
 
             for _n in kfold_dropped:
                 yield (
@@ -3418,7 +3537,7 @@ def run_large_area():
         )
 
     return Response(
-        _padded(stream()),
+        _padded(_stop_on_ignored_setting(stream()) if on_ignored_setting == "error" else stream()),
         mimetype="application/x-ndjson",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

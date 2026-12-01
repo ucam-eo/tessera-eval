@@ -99,7 +99,7 @@ def test_spatial_kfold_activates_in_kfold_mode(client):
 
 
 def test_spatial_kfold_ignored_outside_kfold_mode(client):
-    events = _run(client, eval_mode="learning_curve", spatial_kfold=True)
+    events = _run(client, eval_mode="learning_curve", spatial_kfold=True, on_ignored_setting="warn")
     starts = [e for e in events if e.get("event") == "start"]
     assert starts and "spatial_kfold" not in starts[0]
     statuses = [e.get("message", "") for e in events if e.get("event") == "status"]
@@ -107,7 +107,14 @@ def test_spatial_kfold_ignored_outside_kfold_mode(client):
 
 
 def test_spatial_kfold_takes_precedence_over_group_by_field(client):
-    events = _run(client, eval_mode="kfold", kfold_k=3, spatial_kfold=True, group_by_field=True)
+    events = _run(
+        client,
+        eval_mode="kfold",
+        kfold_k=3,
+        spatial_kfold=True,
+        group_by_field=True,
+        on_ignored_setting="warn",
+    )
     starts = [e for e in events if e.get("event") == "start"]
     assert starts and starts[0].get("spatial_kfold") is True
     assert "group_by_field" not in starts[0]

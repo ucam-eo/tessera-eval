@@ -75,7 +75,9 @@ def _run(client, seed=42, spatial_kfold=False, max_samples=600):
             "seed": seed,
             "eval_mode": "kfold",
             "kfold_k": 2,
-            "group_by_field": True,
+            # Not both: Spatial k-fold overrides Group by field, and since
+            # 1.19.0 asking for both stops the run.
+            "group_by_field": not spatial_kfold,
             "spatial_kfold": spatial_kfold,
         },
     )
